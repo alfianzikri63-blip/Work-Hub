@@ -1,7 +1,7 @@
-name: WH109 WorkHub RC - APK and PWA
+name: WH110 WorkHub RC - APK and PWA
 on:
   push:
-    paths: ['WH109-Source.zip', '.github/workflows/build-apk.yml']
+    paths: ['WH110-Source.zip', '.github/workflows/build-apk.yml']
   workflow_dispatch:
     inputs:
       signed_release:
@@ -24,7 +24,7 @@ jobs:
           gradle-version: '8.9'
       - name: Extract source and validate
         run: |
-          unzip -q WH109-Source.zip -d workhub
+          unzip -q WH110-Source.zip -d workhub
           python3 workhub/tests/check_package.py
           mkdir -p /tmp/workhub-nik-test
           javac -d /tmp/workhub-nik-test workhub/app/src/main/java/com/workhub/app/EmployeeNik.java workhub/tests/NikTest.java
@@ -62,13 +62,13 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: WorkHub-WH109-debug
+          name: WorkHub-WH110-debug
           path: workhub/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Upload PWA shell
         uses: actions/upload-artifact@v4
         with:
-          name: WorkHub-WH109-pwa
+          name: WorkHub-WH110-pwa
           path: workhub/pwa/
           if-no-files-found: error
       - name: Build signed release candidate (optional)
@@ -96,6 +96,6 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
         uses: actions/upload-artifact@v4
         with:
-          name: WorkHub-WH109-signed-RC
+          name: WorkHub-WH110-signed-RC
           path: workhub/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
