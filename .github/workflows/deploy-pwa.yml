@@ -1,0 +1,34 @@
+name: WorkHub PWA RC
+on:
+  push:
+    paths: ['WH109-Source.zip', '.github/workflows/deploy-pwa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: workhub-pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: ${{ github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Extract public shell only
+        run: |
+          unzip -q WH109-Source.zip 'pwa/*' -d site
+          node --check site/pwa/app.js
+          node --check site/pwa/sw.js
+          test ! -e site/pwa/modules
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/pwa
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

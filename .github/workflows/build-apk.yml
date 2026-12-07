@@ -1,8 +1,13 @@
-name: WH102 Debug APK - Local Integration
+name: WH109 WorkHub RC - APK and PWA
 on:
   push:
-    paths: ['WH102-Source.zip', '.github/workflows/build-apk.yml']
+    paths: ['WH109-Source.zip', '.github/workflows/build-apk.yml']
   workflow_dispatch:
+    inputs:
+      signed_release:
+        description: "Build signed RC (requires secrets; not production clearance)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -19,8 +24,15 @@ jobs:
           gradle-version: '8.9'
       - name: Extract source and validate
         run: |
-          unzip -q WH102-Source.zip -d workhub
+          unzip -q WH109-Source.zip -d workhub
           python3 workhub/tests/check_package.py
+          mkdir -p /tmp/workhub-nik-test
+          javac -d /tmp/workhub-nik-test workhub/app/src/main/java/com/workhub/app/EmployeeNik.java workhub/tests/NikTest.java
+          java -cp /tmp/workhub-nik-test com.workhub.app.NikTest
+          javac -d /tmp/workhub-nik-test workhub/app/src/main/java/com/workhub/app/ReleaseLink.java workhub/tests/ReleaseLinkTest.java
+          java -cp /tmp/workhub-nik-test com.workhub.app.ReleaseLinkTest
+          node --check workhub/pwa/app.js
+          node --check workhub/pwa/sw.js
       - name: Android SDK - use runner SDK directly (V3)
         shell: bash
         run: |
@@ -50,6 +62,40 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: WorkHub-WH102-debug
+          name: WorkHub-WH109-debug
           path: workhub/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Upload PWA shell
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkHub-WH109-pwa
+          path: workhub/pwa/
+          if-no-files-found: error
+      - name: Build signed release candidate (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+        working-directory: workhub
+        shell: bash
+        env:
+          WH_KEYSTORE_BASE64: ${{ secrets.WH_KEYSTORE_BASE64 }}
+          WH_RELEASE_STORE_PASSWORD: ${{ secrets.WH_RELEASE_STORE_PASSWORD }}
+          WH_RELEASE_KEY_ALIAS: ${{ secrets.WH_RELEASE_KEY_ALIAS }}
+          WH_RELEASE_KEY_PASSWORD: ${{ secrets.WH_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for v in WH_KEYSTORE_BASE64 WH_RELEASE_STORE_PASSWORD WH_RELEASE_KEY_ALIAS WH_RELEASE_KEY_PASSWORD; do
+            [[ -n "${!v}" ]] || { echo "Missing secret: $v"; exit 1; }
+          done
+          umask 077
+          export WH_RELEASE_KEYSTORE="$RUNNER_TEMP/workhub-release.jks"
+          trap 'rm -f "$WH_RELEASE_KEYSTORE"' EXIT
+          printf '%s' "$WH_KEYSTORE_BASE64" | base64 -d > "$WH_RELEASE_KEYSTORE"
+          unset WH_KEYSTORE_BASE64
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+      - name: Upload signed RC
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkHub-WH109-signed-RC
+          path: workhub/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
