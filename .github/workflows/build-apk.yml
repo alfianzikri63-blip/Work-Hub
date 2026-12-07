@@ -21,6 +21,8 @@ jobs:
         run: |
           unzip -q WH100-Source.zip -d workhub
           python3 workhub/tests/check_package.py
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
       - name: Android SDK
         run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build debug APK
