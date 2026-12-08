@@ -1,7 +1,7 @@
 name: WorkHub - Signed Build & Release
 on:
   push:
-    paths: ['WorkHub-Source.zip']
+    paths: ['WorkHub-Source.zip', '.github/workflows/build-apk.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -27,7 +27,7 @@ jobs:
           unzip -q WorkHub-Source.zip -d workhub
           CHANNEL="$(cat workhub/release-channel.txt 2>/dev/null || echo test)"
           case "$CHANNEL" in test|stable) ;; *) echo 'Invalid release channel'; exit 1;; esac
-          echo "WH_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          export SOURCE_CHANNEL="$CHANNEL"
           WH_ALLOW_TEST_BUILD=1 python3 workhub/tests/check_package.py
           mkdir -p /tmp/wh-tests
           javac -d /tmp/wh-tests workhub/tests/ParseJava.java
@@ -42,7 +42,8 @@ jobs:
           code=re.search(r'\bversionCode\s+(\d+)',s).group(1)
           version=re.search(r"\bversionName\s+'([0-9.]+)'",s).group(1)
           assert int(code)>=112 and re.fullmatch(r'\d+\.\d+\.\d+',version)
-          with open(os.environ['GITHUB_ENV'],'a') as f:f.write(f'WH_CODE={code}\nWH_VERSION={version}\n')
+          channel='stable' if int(code)>=118 else os.environ['SOURCE_CHANNEL']
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write(f'WH_CODE={code}\nWH_VERSION={version}\nWH_CHANNEL={channel}\n')
           PY
       - name: Android SDK
         shell: bash
@@ -112,7 +113,7 @@ jobs:
             echo 'Release tag already exists. Refusing to overwrite an existing release.'
             exit 1
           fi
-          gh release create "$TAG" "dist/WorkHub-${WH_VERSION}.apk" dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "WorkHub ${WH_VERSION}" --latest --notes "$(printf 'WORKHUB_VERSION_CODE=%s\nSigned release candidate. Validate module login, data synchronization and device features before replacing the standalone applications.\n' "$WH_CODE")"
+          gh release create "$TAG" "dist/WorkHub-${WH_VERSION}.apk" dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "WorkHub ${WH_VERSION}" --latest --notes "$(printf 'WORKHUB_VERSION_CODE=%s\nSigned APK. Uji parser dan kontrak source lulus; pengujian operasional Android dan cloud perlu dikonfirmasi.\n' "$WH_CODE")"
           echo "WH_RELEASE_URL=https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG" >> "$GITHUB_ENV"
       - name: Register update metadata
         if: env.WH_CHANNEL == 'stable'
@@ -124,7 +125,7 @@ jobs:
           mkdir -p update-metadata
           python3 - <<'PY'
           import os,json,pathlib
-          code=int(os.environ['WH_CODE']); version=os.environ['WH_VERSION']; url=os.environ['WH_RELEASE_URL']; notes='Versi release candidate tersedia. Uji login, sinkronisasi dan perangkat sebelum penggunaan operasional.'
+          code=int(os.environ['WH_CODE']); version=os.environ['WH_VERSION']; url=os.environ['WH_RELEASE_URL']; notes='Pembaruan WorkHub tersedia. Instal tanpa menghapus versi sebelumnya. Pengujian operasional Android dan cloud perlu dikonfirmasi.'
           row=dict(version_code=code,version_name=version,download_url=url,notes=notes,published=True)
           pathlib.Path('update-metadata/release.json').write_text(json.dumps(row))
           q=lambda v:"'"+v.replace("'","''")+"'"
