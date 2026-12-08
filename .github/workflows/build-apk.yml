@@ -1,4 +1,4 @@
-name: WorkHub - Automatic Signed Release
+name: WorkHub - Signed Build & Release
 on:
   push:
     paths: ['WorkHub-Source.zip']
@@ -25,7 +25,10 @@ jobs:
         run: |
           set -euo pipefail
           unzip -q WorkHub-Source.zip -d workhub
-          python3 workhub/tests/check_package.py
+          CHANNEL="$(cat workhub/release-channel.txt 2>/dev/null || echo test)"
+          case "$CHANNEL" in test|stable) ;; *) echo 'Invalid release channel'; exit 1;; esac
+          echo "WH_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          WH_ALLOW_TEST_BUILD=1 python3 workhub/tests/check_package.py
           mkdir -p /tmp/wh-tests
           javac -d /tmp/wh-tests workhub/tests/ParseJava.java
           java -cp /tmp/wh-tests ParseJava workhub/app/src/main/java
@@ -94,10 +97,11 @@ jobs:
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: WorkHub-release-${{ env.WH_VERSION }}
+          name: WorkHub-${{ env.WH_CHANNEL }}-${{ env.WH_VERSION }}
           path: dist/
           if-no-files-found: error
-      - name: Publish signed release candidate
+      - name: Publish signed release
+        if: env.WH_CHANNEL == 'stable'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -108,9 +112,10 @@ jobs:
             echo 'Release tag already exists. Refusing to overwrite an existing release.'
             exit 1
           fi
-          gh release create "$TAG" "dist/WorkHub-${WH_VERSION}.apk" dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "WorkHub ${WH_VERSION}" --prerelease --notes "$(printf 'WORKHUB_VERSION_CODE=%s\nSigned release candidate. Validate module login, data synchronization and device features before replacing the standalone applications.\n' "$WH_CODE")"
+          gh release create "$TAG" "dist/WorkHub-${WH_VERSION}.apk" dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "WorkHub ${WH_VERSION}" --latest --notes "$(printf 'WORKHUB_VERSION_CODE=%s\nSigned release candidate. Validate module login, data synchronization and device features before replacing the standalone applications.\n' "$WH_CODE")"
           echo "WH_RELEASE_URL=https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG" >> "$GITHUB_ENV"
       - name: Register update metadata
+        if: env.WH_CHANNEL == 'stable'
         env:
           WH_UPDATE_SERVICE_ROLE: ${{ secrets.WH_UPDATE_SERVICE_ROLE }}
         shell: bash
@@ -134,7 +139,7 @@ jobs:
               --data-binary @update-metadata/release.json
           fi
       - name: Upload update metadata
-        if: always()
+        if: always() && env.WH_CHANNEL == 'stable'
         uses: actions/upload-artifact@v4
         with:
           name: WorkHub-update-metadata-${{ env.WH_VERSION }}
