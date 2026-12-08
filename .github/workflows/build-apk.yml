@@ -1,17 +1,15 @@
-name: WH110 WorkHub RC - APK and PWA
+name: WorkHub - Automatic Signed Release
 on:
   push:
-    paths: ['WH110-Source.zip', '.github/workflows/build-apk.yml']
+    paths: ['WorkHub-Source.zip']
   workflow_dispatch:
-    inputs:
-      signed_release:
-        description: "Build signed RC (requires secrets; not production clearance)"
-        type: boolean
-        default: false
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: workhub-release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  build:
+  release:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -22,80 +20,123 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Extract source and validate
+      - name: Extract and validate source
+        shell: bash
         run: |
-          unzip -q WH110-Source.zip -d workhub
+          set -euo pipefail
+          unzip -q WorkHub-Source.zip -d workhub
           python3 workhub/tests/check_package.py
-          mkdir -p /tmp/workhub-nik-test
-          javac -d /tmp/workhub-nik-test workhub/app/src/main/java/com/workhub/app/EmployeeNik.java workhub/tests/NikTest.java
-          java -cp /tmp/workhub-nik-test com.workhub.app.NikTest
-          javac -d /tmp/workhub-nik-test workhub/app/src/main/java/com/workhub/app/ReleaseLink.java workhub/tests/ReleaseLinkTest.java
-          java -cp /tmp/workhub-nik-test com.workhub.app.ReleaseLinkTest
+          mkdir -p /tmp/wh-tests
+          javac -d /tmp/wh-tests workhub/tests/ParseJava.java
+          java -cp /tmp/wh-tests ParseJava workhub/app/src/main/java
+          javac -d /tmp/wh-tests workhub/app/src/main/java/com/workhub/app/{EmployeeNik,ReleaseLink,ModuleNetwork}.java workhub/tests/{NikTest,ReleaseLinkTest,ModuleNetworkTest}.java
+          for t in NikTest ReleaseLinkTest ModuleNetworkTest; do java -cp /tmp/wh-tests com.workhub.app.$t; done
           node --check workhub/pwa/app.js
           node --check workhub/pwa/sw.js
-      - name: Android SDK - use runner SDK directly (V3)
+          python3 - <<'PY'
+          import re,os,pathlib
+          s=pathlib.Path('workhub/app/build.gradle').read_text()
+          code=re.search(r'\bversionCode\s+(\d+)',s).group(1)
+          version=re.search(r"\bversionName\s+'([0-9.]+)'",s).group(1)
+          assert int(code)>=112 and re.fullmatch(r'\d+\.\d+\.\d+',version)
+          with open(os.environ['GITHUB_ENV'],'a') as f:f.write(f'WH_CODE={code}\nWH_VERSION={version}\n')
+          PY
+      - name: Android SDK
         shell: bash
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "SDK path: $SDK"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          if [[ -f "$SDK/platforms/android-35/android.jar" && -x "$SDK/build-tools/35.0.0/aapt2" ]]; then
-            echo 'Android SDK 35 and Build Tools 35.0.0 already installed.'
-          else
+          if [[ ! -f "$SDK/platforms/android-35/android.jar" || ! -x "$SDK/build-tools/35.0.0/apksigner" ]]; then
             MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-            if [[ ! -x "$MANAGER" ]]; then
-              MANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)"
-            fi
-            test -x "$MANAGER" || { echo 'Android command-line tools missing'; exit 1; }
-            echo "Using $MANAGER"
+            if [[ ! -x "$MANAGER" ]]; then MANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)"; fi
+            test -x "$MANAGER"
             (set +o pipefail; yes | "$MANAGER" --sdk_root="$SDK" --licenses > /dev/null)
             "$MANAGER" --sdk_root="$SDK" --install 'platforms;android-35' 'build-tools;35.0.0'
           fi
-          test -f "$SDK/platforms/android-35/android.jar"
-          test -x "$SDK/build-tools/35.0.0/aapt2"
           printf 'sdk.dir=%s\n' "$SDK" > workhub/local.properties
-      - name: Build debug APK
-        working-directory: workhub
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: WorkHub-WH110-debug
-          path: workhub/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - name: Upload PWA shell
-        uses: actions/upload-artifact@v4
-        with:
-          name: WorkHub-WH110-pwa
-          path: workhub/pwa/
-          if-no-files-found: error
-      - name: Build signed release candidate (optional)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+      - name: Build signed APK release
         working-directory: workhub
         shell: bash
         env:
+          WH_RELEASE_SIGNING: ${{ secrets.WH_RELEASE_SIGNING }}
           WH_KEYSTORE_BASE64: ${{ secrets.WH_KEYSTORE_BASE64 }}
           WH_RELEASE_STORE_PASSWORD: ${{ secrets.WH_RELEASE_STORE_PASSWORD }}
           WH_RELEASE_KEY_ALIAS: ${{ secrets.WH_RELEASE_KEY_ALIAS }}
           WH_RELEASE_KEY_PASSWORD: ${{ secrets.WH_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          for v in WH_KEYSTORE_BASE64 WH_RELEASE_STORE_PASSWORD WH_RELEASE_KEY_ALIAS WH_RELEASE_KEY_PASSWORD; do
-            [[ -n "${!v}" ]] || { echo "Missing secret: $v"; exit 1; }
-          done
           umask 077
           export WH_RELEASE_KEYSTORE="$RUNNER_TEMP/workhub-release.jks"
           trap 'rm -f "$WH_RELEASE_KEYSTORE"' EXIT
-          printf '%s' "$WH_KEYSTORE_BASE64" | base64 -d > "$WH_RELEASE_KEYSTORE"
+          if [[ -n "$WH_RELEASE_SIGNING" ]]; then
+            jq -er '.keystore' <<< "$WH_RELEASE_SIGNING" | base64 -d > "$WH_RELEASE_KEYSTORE"
+            export WH_RELEASE_STORE_PASSWORD="$(jq -er '.store_password' <<< "$WH_RELEASE_SIGNING")"
+            export WH_RELEASE_KEY_ALIAS="$(jq -er '.key_alias' <<< "$WH_RELEASE_SIGNING")"
+            export WH_RELEASE_KEY_PASSWORD="$(jq -er '.key_password' <<< "$WH_RELEASE_SIGNING")"
+            unset WH_RELEASE_SIGNING
+          else
+            for v in WH_KEYSTORE_BASE64 WH_RELEASE_STORE_PASSWORD WH_RELEASE_KEY_ALIAS WH_RELEASE_KEY_PASSWORD; do
+              [[ -n "${!v}" ]] || { echo '::error::Configure WH_RELEASE_SIGNING once or retain the existing four release signing secrets.'; exit 1; }
+            done
+            printf '%s' "$WH_KEYSTORE_BASE64" | base64 -d > "$WH_RELEASE_KEYSTORE"
+          fi
           unset WH_KEYSTORE_BASE64
+          echo "::add-mask::$WH_RELEASE_STORE_PASSWORD"
+          echo "::add-mask::$WH_RELEASE_KEY_PASSWORD"
           gradle :app:assembleRelease --no-daemon --stacktrace
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
-      - name: Upload signed RC
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_release }}
+          APK=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          mkdir -p ../dist
+          cp "$APK" "../dist/WorkHub-${WH_VERSION}.apk"
+          (cd ../dist; sha256sum "WorkHub-${WH_VERSION}.apk" > SHA256SUMS.txt)
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: WorkHub-WH110-signed-RC
-          path: workhub/app/build/outputs/apk/release/app-release.apk
+          name: WorkHub-release-${{ env.WH_VERSION }}
+          path: dist/
           if-no-files-found: error
+      - name: Publish signed release candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="v${WH_VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release tag already exists. Refusing to overwrite an existing release.'
+            exit 1
+          fi
+          gh release create "$TAG" "dist/WorkHub-${WH_VERSION}.apk" dist/SHA256SUMS.txt --target "$GITHUB_SHA" --title "WorkHub ${WH_VERSION}" --prerelease --notes "$(printf 'WORKHUB_VERSION_CODE=%s\nSigned release candidate. Validate module login, data synchronization and device features before replacing the standalone applications.\n' "$WH_CODE")"
+          echo "WH_RELEASE_URL=https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG" >> "$GITHUB_ENV"
+      - name: Register update metadata
+        env:
+          WH_UPDATE_SERVICE_ROLE: ${{ secrets.WH_UPDATE_SERVICE_ROLE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p update-metadata
+          python3 - <<'PY'
+          import os,json,pathlib
+          code=int(os.environ['WH_CODE']); version=os.environ['WH_VERSION']; url=os.environ['WH_RELEASE_URL']; notes='Versi release candidate tersedia. Uji login, sinkronisasi dan perangkat sebelum penggunaan operasional.'
+          row=dict(version_code=code,version_name=version,download_url=url,notes=notes,published=True)
+          pathlib.Path('update-metadata/release.json').write_text(json.dumps(row))
+          q=lambda v:"'"+v.replace("'","''")+"'"
+          pathlib.Path('update-metadata/Publish-Update.txt').write_text('insert into public.wh_app_releases(version_code,version_name,download_url,notes,published) values ('+str(code)+','+','.join(q(v) for v in [version,url,notes])+',true) on conflict (version_code) do update set version_name=excluded.version_name,download_url=excluded.download_url,notes=excluded.notes,published=true;\n')
+          PY
+          if [[ -z "$WH_UPDATE_SERVICE_ROLE" ]]; then
+            echo '::warning::Public GitHub releases are detected automatically. For a private repo, use Publish-Update.txt or configure WH_UPDATE_SERVICE_ROLE once.'
+          else
+            curl --fail --silent --show-error --max-time 30 -X POST 'https://kunhgsgsutysrrurcark.supabase.co/rest/v1/wh_app_releases?on_conflict=version_code' \
+              -H "apikey: $WH_UPDATE_SERVICE_ROLE" -H "Authorization: Bearer $WH_UPDATE_SERVICE_ROLE" \
+              -H 'Content-Type: application/json' -H 'Prefer: resolution=merge-duplicates,return=minimal' \
+              --data-binary @update-metadata/release.json
+          fi
+      - name: Upload update metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkHub-update-metadata-${{ env.WH_VERSION }}
+          path: update-metadata/
+          if-no-files-found: ignore
