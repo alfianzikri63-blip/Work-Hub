@@ -1,7 +1,10 @@
-name: WorkHub PWA RC
+name: WorkHub PWA
 on:
   push:
-    paths: ['WH109-Source.zip', '.github/workflows/deploy-pwa.yml']
+    branches: [main]
+    paths:
+      - 'WorkHub-Source.zip'
+      - '.github/workflows/deploy-pwa.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,15 +23,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Extract public shell only
+      - name: Extract and validate public PWA shell
+        shell: bash
         run: |
-          unzip -q WH109-Source.zip 'pwa/*' -d site
+          set -euo pipefail
+          test -f WorkHub-Source.zip
+          unzip -q WorkHub-Source.zip 'pwa/*' -d site
+          for f in index.html app.js sw.js style.css manifest.webmanifest modules.json icon-192.png icon-512.png; do
+            test -s "site/pwa/$f"
+          done
           node --check site/pwa/app.js
           node --check site/pwa/sw.js
           test ! -e site/pwa/modules
+          python3 -m json.tool site/pwa/manifest.webmanifest > /dev/null
+          python3 -m json.tool site/pwa/modules.json > /dev/null
+          mkdir -p public
+          for f in index.html app.js sw.js style.css manifest.webmanifest modules.json icon-192.png icon-512.png; do
+            cp "site/pwa/$f" "public/$f"
+          done
+          touch public/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site/pwa
+          path: public
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
