@@ -2,7 +2,7 @@ name: WorkHub PWA
 on:
   push:
     branches: [main]
-    paths: ['WorkHub-Source.zip', '.github/workflows/deploy-pwa.yml']
+    paths: ['WorkHub-PWA.zip', '.github/workflows/deploy-pwa.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,23 +21,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Build WorkHub browser edition
+      - name: Extract and validate PWA
         shell: bash
         run: |
           set -euo pipefail
-          test -f WorkHub-Source.zip
-          unzip -q WorkHub-Source.zip -d source
-          python3 source/pwa/build_site.py "$PWD/public"
+          test -f WorkHub-PWA.zip
+          unzip -tq WorkHub-PWA.zip
+          unzip -q WorkHub-PWA.zip -d public
+          test -s public/index.html
+          test -s public/manifest.webmanifest
+          test -s public/shared-theme.css
+          test -f public/.nojekyll
           node --check public/app.js
           node --check public/sw.js
           node --check public/schedule.js
-          test -s public/shared-theme.css
           for m in rpm nil sales nsb task klerek rank; do
             test -s "public/modules/$m/index.html"
             node --check "public/modules/$m/module-bootstrap.js"
           done
           test ! -e public/supabase
           test ! -e public/baselines
+          test ! -e public/app/build.gradle
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
