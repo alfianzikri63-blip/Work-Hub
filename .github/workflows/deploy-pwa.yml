@@ -4,11 +4,6 @@ on:
     branches: [main]
     paths: ['WorkHub-Source.zip', '.github/workflows/deploy-pwa.yml']
   workflow_dispatch:
-    inputs:
-      deploy_test:
-        description: Deploy the WH157 browser test edition after access checks
-        type: boolean
-        default: false
 permissions:
   contents: read
   pages: write
@@ -18,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    if: ${{ github.ref_name == github.event.repository.default_branch && (vars.WH_PWA_TEST_APPROVED == '1' || (github.event_name == 'workflow_dispatch' && inputs.deploy_test)) }}
+    if: ${{ github.ref_name == github.event.repository.default_branch }}
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
@@ -26,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Build WorkHub browser test edition
+      - name: Build WorkHub browser edition
         shell: bash
         run: |
           set -euo pipefail
@@ -35,6 +30,8 @@ jobs:
           python3 source/pwa/build_site.py "$PWD/public"
           node --check public/app.js
           node --check public/sw.js
+          node --check public/schedule.js
+          test -s public/shared-theme.css
           for m in rpm nil sales nsb task klerek rank; do
             test -s "public/modules/$m/index.html"
             node --check "public/modules/$m/module-bootstrap.js"
